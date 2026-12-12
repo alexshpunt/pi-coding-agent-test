@@ -158,44 +158,45 @@ export async function spawnOwnedPty(
                 return;
             }
 
-            if (owner.pid !== undefined)
+            if (owner.pid === undefined)
             {
-                const killer = spawnProcess("taskkill.exe", ["/pid", String(owner.pid), "/t", "/f"], {
-                    stdio: ["ignore", "ignore", "pipe"],
-                    windowsHide: true,
-                });
-                let killError = "";
-                killer.stderr.on("data", (data: Buffer) =>
-                {
-                    killError += data.toString();
-                });
-                const killed = new Promise<number | null>((resolve, reject) =>
-                {
-                    killer.once("error", reject);
-                    killer.once("close", resolve);
-                });
-
-                try
-                {
-                    const code = await bounded(killed, 1_000, "PTY owner tree termination");
-
-                    if (code !== 0)
-                    {
-                        throw new Error(
-                            `PTY owner taskkill failed (${code}) for PID ${owner.pid}: ${killError}; owner exit=${owner.exitCode}, signal=${owner.signalCode}`,
-                        );
-                    }
-                }
-                finally
-                {
-                    if (killer.exitCode === null && killer.signalCode === null)
-                    {
-                        killer.kill();
-                    }
-                }
+                await bounded(ended, 1_000, "PTY owner shutdown");
+                return;
             }
 
-            await bounded(ended, 1_000, "PTY owner shutdown");
+            const killer = spawnProcess("taskkill.exe", ["/pid", String(owner.pid), "/t", "/f"], {
+                stdio: ["ignore", "ignore", "pipe"],
+                windowsHide: true,
+            });
+            let killError = "";
+            killer.stderr.on("data", (data: Buffer) =>
+            {
+                killError += data.toString();
+            });
+            const killed = new Promise<number | null>((resolve, reject) =>
+            {
+                killer.once("error", reject);
+                killer.once("close", resolve);
+            });
+
+            try
+            {
+                const code = await bounded(killed, 1_000, "PTY owner tree termination");
+                await checkOwnerTermination(
+                    code,
+                    ended,
+                    new Error(
+                        `PTY owner taskkill failed (${code}) for PID ${owner.pid}: ${killError}; owner exit=${owner.exitCode}, signal=${owner.signalCode}`,
+                    ),
+                );
+            }
+            finally
+            {
+                if (killer.exitCode === null && killer.signalCode === null)
+                {
+                    killer.kill();
+                }
+            }
         })();
         return disposePromise;
     }
@@ -263,6 +264,25 @@ export async function spawnOwnedPty(
         }
 
         throw error;
+    }
+}
+
+export async function checkOwnerTermination(code: number | null, ended: Promise<void>, failure: Error): Promise<void>
+{
+    if (code === 0)
+    {
+        await bounded(ended, 1_000, "PTY owner shutdown");
+        return;
+    }
+
+    // A nonzero taskkill result is harmless only if the owner actually closes.
+    try
+    {
+        await bounded(ended, 1_000, "PTY owner shutdown");
+    }
+    catch
+    {
+        throw failure;
     }
 }
 
