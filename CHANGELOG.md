@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.10 - 2026-12-12
+
+- Avoid reporting a Windows PTY cleanup failure when the owner process has already exited during tree termination; cleanup still reports failures when the owner remains running.
+- Temporarily skip two flaky browser fixture tests while their timeout failures are investigated.
+
+## 0.1.9 - 2026-12-12
+
+- Avoid reporting a Windows PTY cleanup failure when the owner process has already exited during tree termination; cleanup still reports failures when the owner remains running.
+
 ## 0.1.8 - 2026-11-15
 
 - Stream tool-call arguments in chunks of 1,024 UTF-16 code units by default. Explicit timing or snapshots keep character-sized chunks.
