@@ -33,3 +33,23 @@ test("releases an owned terminal after the Pi CLI exits naturally", async () =>
         await terminal.dispose();
     }
 }, 5_000);
+
+test.skipIf(process.platform !== "win32")("terminates a running owned terminal when disposed", async () =>
+{
+    const terminal = await spawnOwnedPty(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        cwd: process.cwd(),
+        cols: 80,
+        rows: 24,
+        env: process.env,
+    }, 3_000);
+    try
+    {
+        await terminal.dispose();
+        expect(() => process.kill(terminal.pid, 0)).toThrow();
+        await expect(terminal.dispose()).resolves.toBeUndefined();
+    }
+    finally
+    {
+        await terminal.dispose();
+    }
+}, 10_000);
