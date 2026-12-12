@@ -444,46 +444,70 @@ describe("browser fixture behavior", () =>
 
     test("captures exactly one correlated absolute HTTP URL", async () =>
     {
+        const trace = browserFixtureTrace("URL capture");
+        trace("creating first fixture");
         const first = await createBrowserFixture();
+        trace("creating second fixture", first);
         const second = await createBrowserFixture();
 
         try
         {
+            trace("starting opener processes", first, second);
             const firstEnvironment = first.childEnvironment();
             const secondEnvironment = second.childEnvironment();
             const firstCapture = run(first.openerCommand, ["http://127.0.0.1:40101/first"], firstEnvironment);
             const secondCapture = run(second.openerCommand, ["https://example.test/second"], secondEnvironment);
 
+            trace("waiting for first URL", first, second);
             await expect(first.waitForUrl({ timeoutMs: 2_000 })).resolves.toBe("http://127.0.0.1:40101/first");
+            trace("waiting for second URL", first, second);
             await expect(second.waitForUrl({ timeoutMs: 2_000 })).resolves.toBe("https://example.test/second");
+            trace("waiting for opener processes", first, second);
             const [firstResult, secondResult] = await Promise.all([firstCapture, secondCapture]);
             expect(firstResult.code).toBe(0);
             expect(secondResult.code).toBe(0);
+            trace("checking opener exits", first, second);
             await Promise.all([expectPidExited(firstResult.pid), expectPidExited(secondResult.pid)]);
         }
         finally
         {
+            trace("closing fixtures", first, second);
             await Promise.all([first.close(), second.close()]);
+            trace("fixtures closed", first, second);
         }
     });
 
     test("waits through the claim-to-active-publication handoff before removing fixture state", async () =>
     {
+        const trace = browserFixtureTrace("recorder handoff");
         expect(activeRecorderCleanupOuterBoundMs).toBeGreaterThan(documentedSequentialCleanupMaximumMs);
+        trace("calibrating cleanup timing");
         const timing = await recorderTimingBudget();
         expect(timing.activeRecorderWaitProbeMs).toBeGreaterThan(20);
+        trace("creating fixture");
         const fixture = await createBrowserFixture();
+        trace("starting controlled recorder", fixture);
         const recorder = await startControlledRecorder(fixture, "http://127.0.0.1:40106/claim-handoff-close");
+        const recorderTrace = (step: string): void =>
+            trace(
+                `${step}; recorder pid=${recorder.pid} exit=${recorder.child.exitCode} signal=${recorder.child.signalCode}`,
+                fixture,
+            );
         let closeOutcome: SettlementOutcome | undefined;
         let capture: SpawnResult | undefined;
         let directoryPresentAfterRecorderExit = false;
 
         try
         {
+            recorderTrace("waiting for recorder hold point");
             await waitForControlledRecorder(recorder);
+            recorderTrace("closing page");
             await fixture.page.close();
+            recorderTrace("closing context");
             await fixture.context.close();
+            recorderTrace("closing browser");
             await fixture.browser.close();
+            recorderTrace("probing fixture close");
             const close = fixture.close();
             // Release the held recorder before the real ownership deadline. Clean-close
             // calibration can exceed that deadline on a loaded machine.
@@ -491,15 +515,21 @@ describe("browser fixture behavior", () =>
                 close,
                 Math.min(timing.activeRecorderWaitProbeMs, activeRecorderOwnershipDeadlineMs / 2),
             );
+            recorderTrace("releasing recorder");
             await writeFile(recorder.releasePath, "release\n", "utf8");
+            recorderTrace("waiting for recorder exit");
             capture = await recorder.completed;
             directoryPresentAfterRecorderExit = await pathExists(recorder.fixtureDirectory);
+            recorderTrace("waiting for fixture close");
             await close;
         }
         finally
         {
+            recorderTrace("rescuing recorder");
             await rescueControlledRecorder(recorder);
+            recorderTrace("closing fixture");
             await fixture.close().catch(() => undefined);
+            recorderTrace("cleanup finished");
         }
 
         expect.soft(closeOutcome?.status).toBe("pending");
@@ -2760,6 +2790,28 @@ async function pollUntil(predicate: () => boolean | Promise<boolean>, timeoutMs:
     }
 }
 
+function browserFixtureTrace(label: string): (step: string, ...fixtures: BrowserFixture[]) => void
+{
+    const startedAt = performance.now();
+    return (step, ...fixtures) =>
+    {
+        if (!process.env.CI)
+        {
+            return;
+        }
+        const state = fixtures.map((fixture, index) =>
+            `fixture${
+                index + 1
+            } browserConnected=${fixture.browser.isConnected()} pageClosed=${fixture.page.isClosed()}`
+        ).join("; ");
+        console.error(
+            `[browser fixture ${label} +${Math.round(performance.now() - startedAt)}ms] ${step}${
+                state ? `; ${state}` : ""
+            }`,
+        );
+    };
+}
+
 async function recorderTimingBudget(): Promise<RecorderTimingBudget>
 {
     recorderTimingBudgetPromise ??= measureRecorderTimingBudget();
@@ -2769,26 +2821,34 @@ async function recorderTimingBudget(): Promise<RecorderTimingBudget>
 
 async function measureRecorderTimingBudget(): Promise<RecorderTimingBudget>
 {
+    const trace = browserFixtureTrace("recorder timing calibration");
     const cleanCloseSamplesMs: number[] = [];
 
     for (let sample = 0; sample < cleanFixtureStateSampleCount; sample += 1)
     {
+        trace(`sample ${sample + 1}: creating fixture`);
         const fixture = await createBrowserFixture();
 
         try
         {
+            trace(`sample ${sample + 1}: closing page`, fixture);
             await fixture.page.close();
+            trace(`sample ${sample + 1}: closing context`, fixture);
             await fixture.context.close();
+            trace(`sample ${sample + 1}: closing browser`, fixture);
             await fixture.browser.close();
+            trace(`sample ${sample + 1}: closing fixture`, fixture);
             const startedAt = performance.now();
             await fixture.close();
             cleanCloseSamplesMs.push(performance.now() - startedAt);
         }
         finally
         {
+            trace(`sample ${sample + 1}: final cleanup`, fixture);
             await fixture.close().catch(() => undefined);
         }
     }
+    trace(`samples complete: ${cleanCloseSamplesMs.map((ms) => ms.toFixed(1)).join(", ")} ms`);
 
     const conservativeCleanCloseBaselineMs = Math.max(...cleanCloseSamplesMs);
     const inactiveRecorderDeadlineMs = Math.ceil(conservativeCleanCloseBaselineMs)
