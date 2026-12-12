@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10 - 2026-12-12
+
+- Avoid reporting a Windows PTY cleanup failure when the owner process has already exited during tree termination; cleanup still reports failures when the owner remains running.
+- Temporarily skip two flaky browser fixture tests while their timeout failures are investigated.
+
 ## 0.1.9 - 2026-12-12
 
 - Avoid reporting a Windows PTY cleanup failure when the owner process has already exited during tree termination; cleanup still reports failures when the owner remains running.
